@@ -52,9 +52,11 @@ from that.
 | RAM | 30 GB |
 | Disk | ~76 GB free |
 
-Consequences, in short: train exactly one model, run everything else on
-pretrained weights, export to OpenVINO int8 for inference, and process video at
-5 FPS rather than 30. See [[Model-Training]].
+Consequences: **training runs on Kaggle GPU** (~30 min for the plate detector),
+while **all inference stays on this CPU** — export to OpenVINO int8, process
+video at 5 FPS rather than 30, and run OCR and Re-ID sparsely rather than
+per-frame. Only one model is trained at all; everything else uses pretrained
+weights. See [[Model-Training]].
 
 ---
 
@@ -62,10 +64,16 @@ pretrained weights, export to OpenVINO int8 for inference, and process video at
 
 ```bash
 git clone https://github.com/Deeptanshu789/Argus.git && cd Argus
-# Stage 0 in WORKFLOW.md: install Docker, create the venv
-docker compose up -d db redis
-python ml/train_plate.py --epochs 1     # calibration run — always first
+python -m venv .venv && source .venv/bin/activate
+pip install -r backend/requirements.txt
+
+uvicorn backend.mock:app --reload --port 8000   # contract, live, today
+curl localhost:8000/api/mock/cameras
 ```
+
+The mock API already serves every shape in [[API-Contract]], so the frontend is
+unblocked before any of the real pipeline exists. Training happens separately on
+Kaggle via `ml/kaggle_train.ipynb`.
 
 Full runbook: [[Workflow]].
 
@@ -76,6 +84,8 @@ Full runbook: [[Workflow]].
 | Page | What's in it |
 |---|---|
 | [[Workflow]] | **The runbook.** Stage-by-stage commands, in order, by owner. |
+| [[Prompt-Backend]] | Drop-in agent task for the backend + CV developer |
+| [[Prompt-Frontend]] | Drop-in agent task for the frontend developer |
 | [[Architecture]] | Modules A-E, service diagram, tech stack, repo layout, DB schema |
 | [[Model-Training]] | CPU-only training plan, local vs Kaggle timings, calibration procedure |
 | [[API-Contract]] | The seam between the two devs — every endpoint and message shape |
@@ -89,7 +99,7 @@ Full runbook: [[Workflow]].
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| **Training not finished when needed** | Detector unusable at demo time | Start training at **hour 0**; develop the whole pipeline against stock `yolov8n.pt` + a stub plate region. Weights are a one-line swap. |
+| Training not finished when needed | Detector unusable at demo time | Kaggle GPU run is ~30 min, so this is largely defused. Still develop against stock `yolov8n.pt` + a stub plate region — weights are a one-line swap. |
 | ANPR fails on blurry or night plates | Trajectory matching degrades | CLAHE contrast enhancement + upscaling before OCR; fall back to Re-ID-only matching (layer 2 + 3) |
 | Cross-camera false positives | Wrong trajectories shown to judges | Require 2 of 3 layers to agree; strict travel-time feasibility window (0.5x to 2.0x the estimate) |
 | CPU can't sustain 4 streams | Dropped frames, laggy demo | 5 FPS not 30; OpenVINO int8; OCR only on best crop; Re-ID only on track exit |

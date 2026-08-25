@@ -3,9 +3,11 @@
 Two people. The original strategy document assumed six, so every allocation in
 it has been re-cut.
 
-**Model training belongs to Dev A alone.** Everything else splits along a
-**backend / frontend** line, because that boundary is already a real interface
-([[API-Contract]]) rather than an invented one.
+**Model training belongs to the repo owner and runs on Kaggle** — it is not on
+either developer's critical path. Everything else splits along a **backend /
+frontend** line, because that boundary is already a real interface
+([[API-Contract]]) rather than an invented one, and `backend/mock.py` already
+implements it.
 
 | | **Dev A** | **Dev B** |
 |---|---|---|
@@ -17,10 +19,9 @@ it has been re-cut.
 
 ## Dev A — ML and backend
 
-**Model training** (solo)
-- Dataset preparation and subsetting
-- CPU fine-tune of the plate detector — see [[Model-Training]]
-- OpenVINO int8 export, FPS measurement
+**Model integration** (training itself happens on Kaggle, outside this split)
+- Consume the trained weights — see [[Model-Training]]
+- OpenVINO int8 export, FPS measurement on the demo machine
 
 **Module A — ANPR**
 - YOLOv8 vehicle detection, plate detection on the crop
@@ -46,8 +47,9 @@ it has been re-cut.
 - FastAPI REST + WebSocket hub
 - Postgres/TimescaleDB schema and queries, Redis, Celery
 - Docker Compose
-- **`/api/mock/*` fixtures, delivered in hour 0-2** — this is Dev A's first
-  obligation to Dev B and it unblocks the entire frontend
+- **`backend/mock.py` already ships** and serves the full contract. Dev A's job
+  is to replace each route with the real implementation behind identical shapes,
+  and to say so when a shape must change
 
 ---
 
@@ -90,7 +92,7 @@ There are only four, and three of them are one-directional.
 
 | # | When | From → To | What |
 |---|---|---|---|
-| 1 | Hour 0-2 | A → B | `/api/mock/*` fixtures live. **Unblocks all frontend work.** |
+| 1 | **Done** | — | `backend/mock.py` serves the full contract. Frontend is unblocked from minute one. |
 | 2 | Hour ~12 | B → A | `cameras` and `camera_links` populated. Layer 3 cannot be tested without it. |
 | 3 | Hour ~18 | A → B | Real WebSocket replaces mock. Frontend flips one env var. |
 | 4 | Hour ~20 | A → A | Trained weights swapped in; one config path. |

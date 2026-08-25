@@ -1,8 +1,11 @@
 # Model Training
 
-CPU-only. This page exists because the original strategy document assumed GPU
-training, and the build machine has no CUDA device. See [[Home]] for the full
-hardware picture.
+**Training runs on Kaggle GPU. Inference runs on the local CPU.**
+
+That split is the whole story of this page. The build machine has no CUDA device
+(see [[Home]]), so training there costs 5-13 hours for a job a free Kaggle T4
+finishes in about half an hour. Training moved. Inference could not — the demo
+runs on the laptop — so every runtime decision below is still CPU-shaped.
 
 ---
 
@@ -13,9 +16,9 @@ OCR. On CPU that is not affordable. Only one of the three genuinely needs it.
 
 | Model | Decision | Why |
 |---|---|---|
-| **Plate detector** (YOLOv8n) | **Fine-tune locally on CPU** | COCO has no "license plate" class. This is the one model that does not exist off the shelf at the quality needed for Indian plates. |
+| **Plate detector** (YOLOv8n) | **Fine-tune on Kaggle GPU** | COCO has no "license plate" class. This is the one model that does not exist off the shelf at the quality needed for Indian plates. |
 | **Vehicle detector** | Stock `yolov8n.pt`, no training | COCO already contains car, bus, truck, motorcycle. Training adds nothing. |
-| **Re-ID** (OSNet) | Pretrained `osnet_x1_0` (VeRi / Market1501), no training | Re-ID training on CPU is days, not hours. Pretrained embeddings clear a 0.75 cosine threshold, and layer 1 (plate text) already carries 60-70% of matches. |
+| **Re-ID** (OSNet) | Pretrained `osnet_x1_0` (VeRi / Market1501), no training | Re-ID training is days even on a GPU, and the payoff is small here. Pretrained embeddings clear a 0.75 cosine threshold, and layer 1 (plate text) already carries 60-70% of matches. |
 | **OCR** (PaddleOCR) | Pretrained + regex post-correction, no training | The accuracy gap on Indian plates closes far more cheaply with `O↔0`, `I↔1`, `B↔8` correction and `XX 00 XX 0000` format validation than with CPU fine-tuning. |
 
 **Stretch only**, if plate OCR is measurably the bottleneck after integration:
@@ -24,91 +27,87 @@ detector) on synthetic Indian plate crops. Not on the critical path.
 
 ---
 
-## Configuration
+## Running it
 
-Every default in `ml/train_plate.py` is chosen to make a CPU run finish
-overnight rather than never.
+Upload `ml/kaggle_train.ipynb` to Kaggle.
 
-| Setting | Value | Reason |
-|---|---|---|
-| `model` | `yolov8n.pt` | Nano, not `-s`/`-l`. The single biggest lever. |
-| `imgsz` | `480` | `(480/640)² = 0.56×` the FLOPs of the usual 640 |
-| `batch` | `16` | |
-| `freeze` | `10` | Backbone frozen — backward pass only through neck and head |
-| `cache` | `ram` | 30 GB available, a 3K subset fits; removes dataloader I/O |
-| `workers` | `6` | Leaves ~4 threads so the laptop stays usable during the run |
-| `amp` | `False` | No AMP on CPU |
-| `patience` | `15` | Stop early rather than burn the whole epoch budget |
-| `device` | `cpu` | |
+| Kaggle setting | Value |
+|---|---|
+| Accelerator | **GPU T4 x2** (or P100) |
+| Internet | **On** — needed for `pip install` and the repo clone |
+| Add Data | an Indian plate dataset in YOLO format |
 
-**Subset to ~3,000 train / 400 val**, not the full 15K. Plate detection is
-single-class and geometrically simple; the marginal value of images 3K-15K is
-far below their CPU cost.
+Set `SRC` to the attached dataset path, then Run All.
 
----
+The notebook clones this repository and calls `ml/prepare_dataset.py` and
+`ml/train_plate.py`. **No training code is duplicated in the notebook**, so the
+Kaggle path and the local path cannot drift apart.
 
-## Time estimates: local CPU vs Kaggle
+### Configuration
 
-Same job in both columns — YOLOv8n, single class, ~3,000 train / 400 val.
+`ml/train_plate.py` defaults to the GPU preset; `--cpu` flips the whole thing.
+Any flag passed explicitly still wins over the preset.
 
-| | **Local (Ryzen AI 7 350, CPU)** | **Kaggle (free T4 ×2 / P100)** |
-|---|---|---|
-| Config | `imgsz=480, batch=16, freeze=10, cache=ram, workers=8` | `imgsz=640, batch=32, AMP on, device=0` |
-| Per epoch | **~6-15 min** | **~20-40 s** |
-| 50 epochs | **~5-12.5 hours** | **~20-35 min** |
-| Setup overhead | ~0 (data already local) | ~10-20 min (upload + notebook) |
-| **Total to weights** | **~5-13 hours** | **~30-55 min** |
-| Speed ratio | 1× | **~15-25× faster** |
-| Full 15K, 100 epochs @ 640 | ~4-8 days — **not viable** | ~3-5 hours — viable |
-| Constraints | Machine thermally saturated and sluggish for the whole run | 12 h/session, 30 h/week quota; sessions die and need `--resume` |
+| Setting | GPU (default) | `--cpu` fallback | Why they differ |
+|---|---|---|---|
+| `model` | `yolov8n.pt` | `yolov8n.pt` | Nano either way — it is the deployment target, not a training compromise |
+| `imgsz` | `640` | `480` | `(480/640)² = 0.56×` the FLOPs. Pure CPU concession. |
+| `batch` | `32` | `16` | VRAM vs RAM |
+| `freeze` | `0` | `10` | **Freezing the backbone costs accuracy.** It is a CPU concession; on a T4 there is no reason to pay it. |
+| `amp` | `True` | `False` | No AMP on CPU |
+| `workers` | `4` | `6` | Locally, leave ~4 threads so the laptop stays usable |
+| `cache` | `ram` | `ram` | Kills dataloader I/O in both cases |
+| `patience` | `15` | `15` | Early stop |
 
-> **Confidence in the local column is moderate, not high.** Published CPU
-> throughput for YOLOv8n varies by roughly 3× across reports. That is precisely
-> why the calibration run below is mandatory rather than optional. The Kaggle
-> figures are firmer — T4 throughput is well characterized.
+### Subset size
 
-### Why local was chosen despite being 15-25× slower
-
-The run is **unattended and overnight**. Starting at hour 0, it costs roughly
-zero developer hours, and it removes three failure modes that matter during a
-timed hackathon: dataset upload time, Kaggle session death, and dependence on
-an external service being available when you need it. The 15× is wall-clock the
-team was going to spend asleep.
-
-### The real cost is the machine, not the clock
-
-16 threads pinned for 5-13 hours makes the laptop hot and slow for everything
-else, including Dev A's backend work. Hence:
-
-```bash
-nohup nice -n 10 python ml/train_plate.py \
-      --epochs <N> --workers 6 --patience 15 > ml/train.log 2>&1 &
-```
-
-`--workers 6` plus `nice` leaves ~4 threads for interactive work. It lengthens
-the run maybe 20-30%. Take that trade.
+The CPU plan capped the subset at ~3,000 train / 400 val because images 3K-15K
+were not worth their CPU cost. **On a GPU that constraint is gone.** Start at
+3,000 to get a result fast, and if `mAP50` disappoints, raise `SUBSET` toward
+the full 15,000 and re-run — it costs minutes, not days.
 
 ---
 
-## Calibration: budget from measurement, not estimate
+## Timings
+
+Same job in both columns: YOLOv8n, single class, ~3,000 train / 400 val.
+
+| | **Kaggle (free T4 ×2 / P100)** | **Local CPU fallback** |
+|---|---|---|
+| Config | `imgsz=640, batch=32, amp, freeze=0` | `--cpu`: `imgsz=480, batch=16, freeze=10` |
+| Per epoch | **~20-40 s** | **~6-15 min** |
+| 50 epochs | **~20-35 min** | **~5-12.5 hours** |
+| Setup overhead | ~10-20 min (attach dataset, notebook) | ~0 |
+| **Total to weights** | **~30-55 min** | **~5-13 hours** |
+| Speed ratio | **~15-25× faster** | 1× |
+| Full 15K, 100 epochs @ 640 | ~3-5 hours — viable | ~4-8 days — **not viable** |
+| Constraints | 12 h/session, 30 h/week; sessions can die → `--resume` | Machine thermally saturated and sluggish throughout |
+
+> Confidence in the Kaggle column is good — T4 throughput is well
+> characterized. Confidence in the CPU column is moderate: published CPU
+> throughput for YOLOv8n varies by roughly 3× across reports. That is why the
+> `--cpu` path still prints a calibration recommendation after a 1-epoch run,
+> and the GPU path does not need one.
+
+### Local fallback procedure
+
+Only if Kaggle is unavailable.
 
 ```bash
-python ml/prepare_dataset.py --src <downloaded-dataset> --subset 3000 --val 400
-python ml/train_plate.py --epochs 1
+python ml/prepare_dataset.py --src <dataset> --subset 3000 --val 400
+python ml/train_plate.py --cpu --epochs 1      # calibration — read the time
+nohup nice -n 10 python ml/train_plate.py --cpu --epochs <N> > ml/train.log 2>&1 &
 ```
-
-Read the reported minutes-per-epoch, then:
 
 | Measured | Do this |
 |---|---|
-| **< 15 min/epoch** | `epochs = floor(available_hours × 60 / minutes_per_epoch)`, capped at 60 |
-| **15-25 min/epoch** | Re-prepare at `--subset 2000`, retrain at `--imgsz 416`, re-calibrate |
-| **> 25 min/epoch** | Local no longer fits. Move this one job to Kaggle (`--device 0`, ~30 min) and bring the weights back |
+| **< 15 min/epoch** | `epochs = floor(available_hours × 60 / minutes_per_epoch)`, cap 60 |
+| **15-25 min/epoch** | Re-prepare at `--subset 2000`, retrain at `--imgsz 416` |
+| **> 25 min/epoch** | Stop. Get to Kaggle. |
 
-`ml/train_plate.py` prints this recommendation itself after a 1-epoch run.
-
-**Escape hatch:** the script takes `--device`, so moving to Kaggle changes
-nothing else in the repository.
+`nice -n 10` plus `--workers 6` leaves ~4 threads for interactive work. It
+lengthens the run maybe 20-30%; take that trade, because 16 threads pinned for
+hours makes the laptop useless for the backend work happening in parallel.
 
 ### Go/no-go bar
 
@@ -121,8 +120,9 @@ check that labels are class `0` and boxes are normalized `xywh`.
 ## Datasets
 
 Nothing is auto-downloaded: dataset URLs and layouts rot, and a broken
-downloader at hour 0 is the worst possible time to debug one. Fetch by hand into
-`--src`. Roboflow Universe is easiest since it exports YOLO format directly.
+downloader at hour 0 is the worst possible time to debug one. On Kaggle, use
+**Add Data** to attach one; locally, fetch by hand into `--src`. Roboflow
+Universe is easiest since it exports YOLO format directly.
 
 | Dataset | Use | Link |
 |---|---|---|
@@ -155,8 +155,8 @@ list, and corrects the three OCR confusions that account for most errors:
 
 ## Inference: earning the framerate back
 
-Training is the visible problem. **CPU inference is the one that decides
-whether the demo runs.**
+Training moved to a GPU. **Inference did not** — the demo runs on the laptop,
+and this is the part that decides whether it holds framerate.
 
 1. **Export to OpenVINO IR**, `int8=True`. OpenVINO runs on AMD x86 CPUs and
    typically gives 2-3× over stock PyTorch CPU. ONNX Runtime is the fallback.

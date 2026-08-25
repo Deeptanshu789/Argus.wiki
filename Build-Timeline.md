@@ -3,8 +3,10 @@
 36 hours, 2 people. The original strategy document scheduled six members; this
 is the re-cut. Ownership per [[Work-Split]], commands per [[Workflow]].
 
-**Model training runs unattended in the background from hour 0** and appears in
-no cell below except its start and its swap-in. That is the whole point.
+**Training runs on Kaggle GPU in ~30 minutes**, not overnight on the laptop, so
+it no longer dominates the schedule. The API contract is already frozen and
+`backend/mock.py` already serves it — hours 1-3 of the original plan are done
+before anyone starts.
 
 ---
 
@@ -13,9 +15,9 @@ no cell below except its start and its swap-in. That is the whole point.
 | Hours | Dev A | Dev B |
 |---|---|---|
 | 0-1 | Install Docker; venv; `docker compose up -d db redis`; apply schema | Scaffold React + Vite; install deck.gl, MapLibre, Recharts |
-| 0-1 | **Download dataset, `prepare_dataset.py`, run the 1-epoch calibration, launch the real training run in background** | Source 4 demo videos — **two must cover the same route** for Act 2 |
-| 1-2 | **Freeze [[API-Contract]] together — both devs, nothing else starts first** | ← same |
-| 2-3 | Ship `/api/mock/*` fixtures + mock WebSocket replay | Camera grid shell rendering mock detections |
+| 0-1 | **Attach dataset on Kaggle, run `ml/kaggle_train.ipynb` (~30 min, unattended)** | Source 4 demo videos — **two must cover the same route** for Act 2 |
+| 1-2 | Read [[API-Contract]]; start `uvicorn backend.mock:app` — **already frozen and serving** | ← same. Point the frontend at `/api/mock` and go. |
+| 2-3 | Scaffold the real `backend/main.py` alongside the mock | Camera grid shell rendering mock detections |
 | 3-6 | Module A: YOLOv8 vehicle detection, plate crop, PaddleOCR, regex correction. **Against stock `yolov8n.pt` + stub plate region** | deck.gl + MapLibre basemap; `TripsLayer` animating fixture trajectories |
 | 6-9 | Module B: ByteTrack; OSNet embeddings on track exit | Grid overlay states (tracked/new/lost); analytics chart shells |
 | 9-10 | **Integration checkpoint — hard gate** | Author `cameras` rows: lat/lon, heading, names |
@@ -48,7 +50,7 @@ do not let anything else consume them.
 
 | Hours | Dev A | Dev B |
 |---|---|---|
-| 20-22 | **Trained weights land.** `export_onnx.py` → OpenVINO int8; swap one config path; measure `mAP50` and end-to-end FPS | Alert panel with acknowledge; anomaly display |
+| 20-22 | **Swap in the Kaggle weights** (they arrived hours ago). `export_onnx.py` → OpenVINO int8; swap one config path; measure `mAP50` and end-to-end FPS | Alert panel with acknowledge; anomaly display |
 | 22-25 | Anomaly detection: stationary > 5 min, wrong-way, volume spike | Dark theme, loading and empty states, responsive layout |
 | 25-28 | **Tune Module C thresholds on the 2-camera route test** — the highest-value tuning in the build | Map interaction polish: click trajectory → plate, timestamps, route |
 | 28-30 | Performance: batch inference, Redis caching, trim WebSocket payloads | Origin-destination chord diagram; busiest-intersection leaderboard |
@@ -74,11 +76,11 @@ do not let anything else consume them.
 
 | Hour | Milestone | If missed |
 |---|---|---|
-| 0 | Training running in background | Every later hour gets worse. Start it now. |
-| 2 | API contract frozen, mocks live | Dev B idles. Highest-cost slip in the schedule. |
+| 1 | Kaggle training kicked off | ~30 min run; late start is now cheap, not fatal |
+| 0 | API contract frozen, mocks live | **Already done.** Keeping it frozen is the remaining job. |
 | 10 | Single-camera pipeline end to end | Stop feature work, fix it |
 | 12 | `camera_links` handed to Dev A | Layer 3 untestable |
-| 20 | Real WebSocket, trained weights in | Demo on stock weights — degraded but survivable |
+| 18 | Real WebSocket replaces mock; trained weights in | Demo on stock weights — degraded but survivable |
 | 25 | First confirmed cross-camera match on demo footage | **The demo has no Act 2.** Escalate hard. |
 | 34 | Backup video recorded | You are gambling the whole project on a live run |
 
