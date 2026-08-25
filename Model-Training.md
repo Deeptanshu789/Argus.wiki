@@ -18,7 +18,7 @@ OCR. On CPU that is not affordable. Only one of the three genuinely needs it.
 |---|---|---|
 | **Plate detector** (YOLOv8n) | **Fine-tune on Kaggle GPU** | COCO has no "license plate" class. This is the one model that does not exist off the shelf at the quality needed for Indian plates. |
 | **Vehicle detector** | Stock `yolov8n.pt`, no training | COCO already contains car, bus, truck, motorcycle. Training adds nothing. |
-| **Re-ID** (OSNet) | Pretrained `osnet_x1_0` (VeRi / Market1501), no training | Re-ID training is days even on a GPU, and the payoff is small here. Pretrained embeddings clear a 0.75 cosine threshold, and layer 1 (plate text) already carries 60-70% of matches. |
+| **Re-ID** | Ultralytics BoT-SORT `with_reid`, no training, no separate model | No installable `torchreid` (PyPI's is an unofficial 0.2.5 fork), and training a Re-ID net is days even on a GPU. BoT-SORT reuses the detector's features. Pretrained embeddings clear a 0.75 cosine threshold, and layer 1 (plate text) already carries 60-70% of matches. |
 | **OCR** (PaddleOCR) | Pretrained + regex post-correction, no training | The accuracy gap on Indian plates closes far more cheaply with `O↔0`, `I↔1`, `B↔8` correction and `XX 00 XX 0000` format validation than with CPU fine-tuning. |
 
 **Stretch only**, if plate OCR is measurably the bottleneck after integration:

@@ -88,9 +88,31 @@ Runs on a track's **first few frames and its best crop only** — not per-frame.
 
 ## Module B — Within-camera tracking (`ml/sidecar.py`)
 
-ByteTrack for frame-to-frame association; pretrained OSNet-x1.0 (`torchreid`)
-for a 512-dim Re-ID embedding computed **on track exit only** — the sole moment
-Module C needs it, and the cheapest place to spend that CPU.
+**Ultralytics BoT-SORT** (`ml/botsort.yaml`) for frame-to-frame association
+*and* the Re-ID appearance embedding, computed **on track exit only** — the sole
+moment Module C needs it, and the cheapest place to spend that CPU.
+
+BoT-SORT rather than plain ByteTrack because ByteTrack has no appearance model
+and layer 2 needs one. Rather than OSNet/torchreid because there is no
+installable `torchreid`: the PyPI package of that name is an unofficial fork
+stuck at 0.2.5, and the real deep-person-reid is a source build. `with_reid:
+True, model: auto` reuses the detector's own features — one model, no build,
+no extra weights to ship.
+
+Two settings in that config are deliberate and worth not "tidying away":
+
+- **`gmc_method: none`.** Global motion compensation corrects for a *moving*
+  camera. Ours are bolted to poles, so `sparseOptFlow` is pure wasted CPU — and
+  CPU is the entire budget.
+- **`track_buffer: 60`.** The default 30 assumes 30 FPS. We process at 5, so 30
+  frames is 6 seconds of real time — too short to survive a vehicle passing
+  behind a bus.
+
+The embedding dimension is whatever that ReID model emits — **not fixed at
+512**. Every camera must emit the same dimension; `worker/ingest.ts` checks it
+and fails loudly, because a mismatch makes cosine similarity return 0 and layer
+2 silently stops firing, which reads as "Re-ID just isn't matching" rather than
+as a bug.
 
 Emits a `track_closed` event carrying the embedding, colour histogram, plate,
 and entry/exit times.
@@ -192,8 +214,8 @@ Four things worth knowing before changing it:
 | | Redis 7 | Live state, pub/sub |
 | **CV (Python, `ml/` only)** | Ultralytics YOLOv8 | Vehicle + plate detection |
 | | PaddleOCR | Plate text |
-| | OSNet (torchreid) | Re-ID embeddings |
-| | ByteTrack · OpenCV | Tracking, video |
+| | BoT-SORT (in Ultralytics) | Tracking **and** Re-ID embeddings |
+| | OpenCV · ffmpeg | Video decode and transforms |
 | | **OpenVINO** | **CPU inference, int8 — 2-3× over stock torch** |
 | **Infra** | Docker Compose · Node 22 | |
 
