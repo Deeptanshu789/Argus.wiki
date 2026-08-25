@@ -11,9 +11,15 @@ implements it.
 
 | | **Dev A** | **Dev B** |
 |---|---|---|
-| Role | ML + Backend | Frontend + Demo |
-| Owns | `ml/`, `backend/`, `db/`, `docker-compose.yml` | `frontend/`, `demo/` |
+| Role | Server, ingest, CV sidecar | Dashboard + demo |
+| Owns | `src/server/**`, `src/app/api/**`, `worker/**`, `ml/**`, `db/**`, `server.ts` | `src/app/(dashboard)/**`, `src/components/**`, `demo/**` |
 | Modules | A (ANPR), B (Tracking), **C (Cross-camera) ★**, D (Analytics) | E (Dashboard) |
+
+Shared, changed by neither alone: **`src/contract.ts`** and `db/schema.sql`.
+
+One Next.js app, two disjoint subtrees. The seam is a typed one — every response
+shape is inferred from `src/contract.ts`, so a drift between the two halves is a
+compile error rather than a runtime surprise at hour 30.
 
 ---
 
@@ -23,10 +29,11 @@ implements it.
 - Consume the trained weights — see [[Model-Training]]
 - OpenVINO int8 export, FPS measurement on the demo machine
 
-**Module A — ANPR**
+**Module A — ANPR** (`ml/sidecar.py` — the only runtime Python)
 - YOLOv8 vehicle detection, plate detection on the crop
-- PaddleOCR integration, regex and state-code correction
+- PaddleOCR + `correct_plate()` positional correction and state-code validation
 - CLAHE preprocessing for night and blur
+- Emit newline-delimited JSON; stdout is JSON only, diagnostics to stderr
 
 **Module B — Tracking**
 - ByteTrack integration
@@ -43,10 +50,14 @@ implements it.
 - Anomaly detection: stationary, wrong-way, volume spike
 - Origin-destination aggregation
 
-**Platform**
-- FastAPI REST + WebSocket hub
-- Postgres/TimescaleDB schema and queries, Redis, Celery
+**Platform** (TypeScript)
+- `worker/ingest.ts` — sidecar supervisor, contract validation, DB writes
+- `/api` route handlers and the `/ws` hub in `server.ts`
+- Drizzle over Postgres/TimescaleDB, Redis pub/sub, BullMQ rollups
 - Docker Compose
+
+**No Python outside `ml/`.** No FastAPI, no Flask, no Celery — `ws` and BullMQ
+are already dependencies and cover both jobs.
 - **`backend/mock.py` already ships** and serves the full contract. Dev A's job
   is to replace each route with the real implementation behind identical shapes,
   and to say so when a shape must change
@@ -56,7 +67,7 @@ implements it.
 ## Dev B — Frontend and demo
 
 **Module E — the four views**
-- Camera grid: 4 MJPEG feeds, track-state colour coding
+- Camera grid: 4 MJPEG feeds with server-drawn overlays, track-state colouring
 - **City map** *(hero view)*: deck.gl `TripsLayer` animated trajectories,
   `HeatmapLayer` congestion, `IconLayer` cameras, click-through to route detail
 - Analytics: live counts, speed distribution, congestion trend, type breakdown,
@@ -64,7 +75,7 @@ implements it.
 - Vehicle search: plate in, full trajectory and sighting timeline out
 
 **Platform**
-- WebSocket client, reconnect handling, state management
+- Consume `connect()` from `src/lib/api.ts` (reconnect already handled); one subscription at the shell, fanned out to views
 - Alert panel with acknowledge
 - Dark theme, loading and empty states, responsive layout
 
@@ -92,7 +103,7 @@ There are only four, and three of them are one-directional.
 
 | # | When | From → To | What |
 |---|---|---|---|
-| 1 | **Done** | — | `backend/mock.py` serves the full contract. Frontend is unblocked from minute one. |
+| 1 | **Done** | — | `src/contract.ts` frozen, `src/server/mock.ts` serving it. Dashboard unblocked from minute one. |
 | 2 | Hour ~12 | B → A | `cameras` and `camera_links` populated. Layer 3 cannot be tested without it. |
 | 3 | Hour ~18 | A → B | Real WebSocket replaces mock. Frontend flips one env var. |
 | 4 | Hour ~20 | A → A | Trained weights swapped in; one config path. |
@@ -103,11 +114,11 @@ Handoff 1 is the critical one. If it slips, everything after it slips.
 
 ## What each person must NOT do
 
-- **Dev A does not touch `frontend/`.** If a view needs different data, change
-  the API and tell Dev B — do not reach into their tree.
-- **Dev B does not touch `backend/` or `ml/`.** If a shape is wrong, say so; do
-  not patch the serializer.
-- **Neither person changes `db/schema.sql` or [[API-Contract]] silently.**
+- **Dev A does not touch `src/app/(dashboard)/**` or `src/components/**`.** If a
+  view needs different data, change the contract and tell Dev B.
+- **Dev B does not touch `src/server/**`, `src/app/api/**`, `worker/**`, or
+  `ml/**`.** If a shape is wrong, say so; do not patch the route handler.
+- **Neither person changes `src/contract.ts` or `db/schema.sql` silently.**
 
 This is not ceremony. With two people and no code review, an unannounced shape
 change costs an hour of confused debugging at exactly the moment neither of you
@@ -120,8 +131,8 @@ has an hour.
 Two people, one `main`, no PRs — review overhead is not worth it at this
 timescale.
 
-- `backend/`, `ml/`, `db/` and `frontend/` are disjoint trees; conflicts should
-  be near zero.
+- The two subtrees are disjoint; conflicts should be near zero.
+- `npm run check` and `npm run selfcheck` must pass before every push.
 - Commit small and push often. A four-hour local branch is how you get a merge
   conflict in a 36-hour build.
 - `git pull --rebase` before pushing.

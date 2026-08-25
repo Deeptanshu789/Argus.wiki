@@ -158,6 +158,10 @@ list, and corrects the three OCR confusions that account for most errors:
 Training moved to a GPU. **Inference did not** — the demo runs on the laptop,
 and this is the part that decides whether it holds framerate.
 
+The trained weights are consumed by `ml/sidecar.py`, the one Python process
+that runs at application runtime. Everything downstream of it — association,
+analytics, API, UI — is TypeScript. See [[Architecture]].
+
 1. **Export to OpenVINO IR**, `int8=True`. OpenVINO runs on AMD x86 CPUs and
    typically gives 2-3× over stock PyTorch CPU. ONNX Runtime is the fallback.
    ```bash

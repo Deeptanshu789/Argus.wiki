@@ -53,7 +53,7 @@ from that.
 | Disk | ~76 GB free |
 
 Consequences: **training runs on Kaggle GPU** (~30 min for the plate detector),
-while **all inference stays on this CPU** — export to OpenVINO int8, process
+while **all inference stays on this CPU**, inside `ml/sidecar.py` — export to OpenVINO int8, process
 video at 5 FPS rather than 30, and run OCR and Re-ID sparsely rather than
 per-frame. Only one model is trained at all; everything else uses pretrained
 weights. See [[Model-Training]].
@@ -64,16 +64,23 @@ weights. See [[Model-Training]].
 
 ```bash
 git clone https://github.com/Deeptanshu789/Argus.git && cd Argus
-python -m venv .venv && source .venv/bin/activate
-pip install -r backend/requirements.txt
-
-uvicorn backend.mock:app --reload --port 8000   # contract, live, today
-curl localhost:8000/api/mock/cameras
+npm install && cp .env.example .env.local
+docker compose up -d db redis
+npm run dev                       # UI + /api + /ws on :3000
 ```
 
-The mock API already serves every shape in [[API-Contract]], so the frontend is
-unblocked before any of the real pipeline exists. Training happens separately on
+Then <http://localhost:3000>, or `curl localhost:3000/api/mock/cameras`.
+
+The mock API already serves every shape in [[API-Contract]], so the dashboard is
+unblocked before any of the CV pipeline exists. Training happens separately on
 Kaggle via `ml/kaggle_train.ipynb`.
+
+### The stack is TypeScript
+
+Next.js 15 App Router end to end — UI, REST handlers and the WebSocket hub in
+one process. **Python is quarantined to `ml/`**: model training (on Kaggle) and
+one inference sidecar per camera that emits JSON to a Node supervisor. No
+FastAPI, no Flask, no Celery. See [[Architecture]].
 
 Full runbook: [[Workflow]].
 

@@ -1,19 +1,28 @@
 # API Contract
 
-**This page is the seam between the two developers.** Freeze it in hour 0-2,
-before either side writes real code.
+**This page is the seam between the two developers, and it is already frozen.**
 
-Dev A implements `/api/mock/*` returning fixture JSON in exactly these shapes
-within the first two hours. Dev B builds the entire frontend against those
-fixtures and **never blocks on the backend**. Later, the real pipeline is swapped
-in behind identical shapes and the frontend does not change.
+The authoritative version is **`src/contract.ts`** — zod schemas for every
+response below, every WebSocket message, and the Python sidecar's JSON events.
+All TypeScript types are inferred from it, so the mock, the real route handlers,
+the ingest worker and the dashboard cannot drift apart without a compile error.
+This page is the human-readable rendering; the file is the source of truth.
 
-Without this, a two-person split serializes and the frontend idles for 20 hours.
+`src/server/mock.ts` already serves all of it from seeded fixtures, so the
+dashboard developer is unblocked from minute one and never waits on the CV
+pipeline. Each real route replaces a mock one behind an identical shape.
 
-> **Changing a response shape is a contract change. Announce it.** Do not push a
-> renamed field and let the other person find out from a runtime error.
+```bash
+npm run dev         # UI + /api + /ws on :3000
+npm run selfcheck   # validates every fixture against src/contract.ts
+npm run check       # tsc --noEmit
+```
 
-Base URL `http://localhost:8000`. All timestamps ISO 8601 UTC. All ids strings.
+> **Changing a schema in `src/contract.ts` is a contract change. Announce it.**
+> The type error will find the other developer eventually; a sentence finds them
+> now.
+
+Base URL `http://localhost:3000`. All timestamps ISO 8601 UTC. All ids strings.
 
 ---
 
@@ -176,7 +185,7 @@ grid as a plain `<img src>`.
 
 ## WebSocket
 
-`ws://localhost:8000/ws`
+`ws://localhost:3000/ws`
 
 Every message is `{"type": ..., "data": ...}`. The frontend switches on `type`
 and ignores unknown types — that rule lets Dev A add message types without
@@ -233,17 +242,59 @@ Same object as `GET /api/alerts`, pushed on creation.
 
 ## Mock mode
 
-Every endpoint above is mirrored under `/api/mock/*` with static fixtures, and
-the WebSocket accepts `?mock=1` to replay a canned event sequence on a loop.
+Every route above is mirrored under `/api/mock/*` by
+`src/app/api/mock/[...path]/route.ts` — a catch-all, because the routes are a
+flat dispatch table and a folder per route buys nothing. The WebSocket at `/ws`
+replays a canned event sequence while `MOCK` is not `0`.
 
-The frontend reads its base path from one constant:
+The dashboard uses the typed client and nothing else:
 
 ```ts
-export const API = import.meta.env.VITE_API_URL + (import.meta.env.VITE_MOCK ? "/api/mock" : "/api");
+// src/lib/api.ts -- the ONLY place API paths are constructed
+const BASE = process.env.NEXT_PUBLIC_MOCK === "1" ? "/api/mock" : "/api";
 ```
 
-Switching the whole frontend from fixtures to live data is one environment
-variable. That is the point.
+Switching the whole app from fixtures to live data is one environment variable.
+Hardcode a path anywhere else and that stops working.
+
+### The fixtures include the cases that break naive UIs
+
+Not edge cases — these are the demo:
+
+- **~15% of tracks have `plate_text: null`** and `plate_conf: null`. Those
+  vehicles are still tracked, via Re-ID. Exactly what Act 2 shows off.
+- **`/search` on an unknown plate returns 200 with empty arrays**, never 404.
+- **One camera reports `status: "degraded"`.**
+- **Hops carry `method`** of `plate` / `reid` / `spatial_temporal`, so the map
+  can colour each leg by which matching layer confirmed it.
+- **`KA05MR7821`** is a known-good plate search always finds — use it in
+  rehearsal.
+
+Fixtures are seeded, so reloads give identical data. A chart that reshuffles on
+refresh makes it impossible to tell a UI bug from new data.
+
+---
+
+## Sidecar events — the Python boundary
+
+`ml/sidecar.py` emits newline-delimited JSON on stdout; `worker/ingest.ts`
+validates each line with `SidecarEvent.safeParse`. **This is the only place
+Python and TypeScript meet.** Python cannot be type-checked from TypeScript, so
+that runtime parse is where a Python-side shape change gets caught instead of
+corrupting the database.
+
+```json
+{"event":"ready","camera_id":"CAM1","fps":5}
+{"event":"detection","camera_id":"CAM1","track_id":"T42","ts":"...",
+ "bbox":[412,220,566,341],"conf":0.91,"vehicle_type":"car"}
+{"event":"track_closed","camera_id":"CAM1","track_id":"T42",
+ "entry_time":"...","exit_time":"...","vehicle_type":"car","color":"white",
+ "plate_text":"KA01MB1234","plate_conf":0.97,
+ "embedding":["...512 floats..."],"color_hist":["..."]}
+{"event":"error","camera_id":"CAM1","detail":"..."}
+```
+
+Diagnostics go to **stderr**. Anything non-JSON on stdout is a bug.
 
 ---
 

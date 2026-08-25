@@ -17,8 +17,8 @@ Do not debug in front of judges.
       rehearsed, timestamped, and reproducible
 - [ ] Backup video open in a second window
 - [ ] Browser zoomed so plate text is readable from the back of the room
-- [ ] Laptop plugged in; training **stopped** (it will otherwise steal the CPU
-      you need for inference)
+- [ ] Laptop plugged in. Nothing else CPU-heavy running — the sidecars need
+      every core they can get
 
 ---
 
