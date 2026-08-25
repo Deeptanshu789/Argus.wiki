@@ -102,6 +102,30 @@ Full runbook: [[Workflow]].
 
 ---
 
+## State of play
+
+| Piece | Status |
+|---|---|
+| `src/contract.ts` · `src/server/mock.ts` | Done, selfchecked |
+| **Module C — cross-camera association ★** | **Done, selfchecked** |
+| Module D — analytics and anomalies | Done, selfchecked |
+| `worker/ingest.ts` | Supervises sidecars, validates, associates. DB writes TODO |
+| `ml/sidecar.py` | Event contract, plate correction, `--source demo`. `run()` TODO |
+| Dashboard (`src/app/(dashboard)`) | Not started — see [[Prompt-Frontend]] |
+| Real `/api/*` routes, Drizzle layer | Not started — see [[Prompt-Backend]] |
+| Trained plate weights | Not started — needs a Kaggle run, [[Model-Training]] |
+
+The whole Python → JSON → worker → match path runs today with no video, no
+models and no GPU:
+
+```bash
+ARGUS_PYTHON=python3 ARGUS_CAMERAS='CAM1=demo,CAM3=demo' npm run worker
+# [MATCH] CAM1->CAM3 KA05MR7821 via plate conf 0.99 in 164s
+#         [plate+reid+spatial_temporal]
+```
+
+---
+
 ## Risks and mitigations
 
 | Risk | Impact | Mitigation |

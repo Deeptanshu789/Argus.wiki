@@ -97,8 +97,9 @@ and entry/exit times.
 
 ## Module C — Cross-camera association ★ (`src/server/association.ts`)
 
-**Plain TypeScript.** Cosine similarity over 512 floats and a graph lookup — it
-is business logic, not ML, which is why it belongs on the TS side.
+**Implemented and selfchecked.** Plain TypeScript: cosine similarity over 512
+floats and a graph walk — business logic, not ML, which is why it belongs on the
+TS side.
 
 ```
 Layer 1 — HARD MATCH (plate text)
@@ -119,18 +120,48 @@ Layer 3 — SPATIAL-TEMPORAL FEASIBILITY
 Combined score when layer 1 does not fire:
 `0.6 × reid_sim + 0.2 × colour_sim + 0.2 × time_score`.
 
-**A match is confirmed only when 2 of the 3 layers agree.** That rule is the
-defence against false trajectories — the most damaging thing a judge can see.
+**A match is confirmed only when 2 of the 3 layers agree** — and layer 3
+**vetoes** rather than votes when it has *proved* impossibility.
+
+That asymmetry matters. Under a plain tally, plate + appearance can outvote
+physics and confirm a car that covered 1.4 km in 30 seconds. But OCR misreads
+happen, cloned plates exist, and two white sedans of the same model genuinely
+look alike — teleporting does not. When the camera graph simply has no route
+between two cameras, layer 3 *abstains* instead of vetoing: that is ignorance,
+not proof, and vetoing on it would lose real matches to incomplete topology.
+
+Travel time comes from a **shortest-path walk** over `camera_links`, not a
+direct-link lookup. With four cameras and six links, CAM2 and CAM3 have no
+direct edge; a direct-only check would call every CAM2→CAM3 match impossible.
+
+Appearance confidence is **capped below an exact plate read**. Uncapped, a
+near-perfect embedding with textbook timing scores ~1.0 and displays as more
+certain than reading the plate off the car, which it is not.
+
+Matching runs **backwards** (`associateArrival`). A vehicle leaves CAM1 at 10:00
+and reaches CAM3 at 10:03, so CAM3's track closes *last* — by the time you hold
+it, CAM1's is already history. A forward search finds nothing.
 
 The road graph is the `camera_links` table: authored by Dev B as data alongside
 the map that visualizes it, consumed by Dev A as code. One source of truth.
 
 ## Module D — Analytics (`src/server/analytics.ts`)
 
-Counts, classification breakdown, speed, congestion score (density × inverse
-speed, 0-100), flow direction, anomalies (stationary > 5 min, wrong-way, volume
-spike), origin-destination aggregation. Periodic rollups run on **BullMQ**, not
-a Python scheduler.
+**Implemented and selfchecked.** Counts, classification breakdown, speed,
+congestion (density × inverse speed, 0-100), heading, and three anomaly
+detectors. Periodic rollups run on **BullMQ**, not a Python scheduler.
+
+Four things worth knowing before changing it:
+
+- **`metersPerPixel` is a calibration knob, not a constant.** A pixel is not a
+  metre, and the ratio differs per camera with mount height, focal length and
+  angle. Measure it once against a known landmark; no default can guess it.
+- **Buckets count unique track ids, not detection rows.** At 5 FPS one vehicle
+  produces dozens of rows; counting those reports a car park as a motorway.
+- **Unmeasurable speed is `null`, never 0.** A fabricated zero drags every
+  average down and inflates the congestion score.
+- **Stationary uses max displacement from the start**, not first-to-last. A
+  vehicle that drives off and returns to the same spot is not stationary.
 
 ## Module E — Dashboard (`src/app/(dashboard)`)
 
@@ -188,9 +219,9 @@ Argus/
 │   ├── lib/api.ts                 # the ONLY place API paths are built
 │   ├── server/
 │   │   ├── mock.ts                # fixtures (the unblocker)
-│   │   ├── mock.selfcheck.ts      # npm run selfcheck
-│   │   ├── association.ts         # Module C ★      (Dev A)
-│   │   └── analytics.ts           # Module D        (Dev A)
+│   │   ├── association.ts         # Module C ★  DONE
+│   │   ├── analytics.ts           # Module D    DONE
+│   │   └── *.selfcheck.ts         # npm run selfcheck
 │   └── app/
 │       ├── api/mock/[...path]/    # catch-all mock routes
 │       ├── api/**                 # real routes     (Dev A)
@@ -199,7 +230,7 @@ Argus/
 │   ├── ingest.ts                  # sidecar supervisor (Dev A)
 │   └── Dockerfile                 # Node + Python co-located
 ├── ml/                            # ← ALL the Python
-│   ├── sidecar.py                 # inference, emits JSON
+│   ├── sidecar.py                 # inference, emits JSON; --source demo
 │   ├── train_plate.py             # Kaggle GPU / --cpu fallback
 │   ├── prepare_dataset.py · export_onnx.py · kaggle_train.ipynb
 │   └── requirements.txt
